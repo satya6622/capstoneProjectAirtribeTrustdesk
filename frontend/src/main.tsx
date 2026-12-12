@@ -35,13 +35,14 @@ type Ticket = {
   runs?: Run[]; actions?: Action[]
 }
 
+const API_URL = import.meta.env.VITE_API_URL || '/api'
 const queryClient = new QueryClient({defaultOptions: {queries: {retry: false}}})
 const label = (value: string) => value.replaceAll('_', ' ')
 const pending = (run: Run) => ['queued', 'running'].includes(run.status)
 
 async function api<T>(path: string, data?: unknown): Promise<T> {
   const token = sessionStorage.getItem('token')
-  const response = await fetch(`/api${path}`, {
+  const response = await fetch(`${API_URL}${path}`, {
     method: data === undefined ? 'GET' : 'POST',
     headers: {'Content-Type': 'application/json', ...(token ? {Authorization: `Bearer ${token}`} : {})},
     body: data === undefined ? undefined : JSON.stringify(data),
