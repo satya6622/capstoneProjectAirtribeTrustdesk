@@ -102,4 +102,4 @@ python -m pytest -q
 docker compose exec api python -m trustdesk.eval_cli
 ```
 
-Tests use isolated SQLite and eager jobs for fast checks. The Compose deployment uses PostgreSQL and Celery. To work on the frontend locally while the backend runs, use Node 22 and run `npm ci` then `npm run dev` in `frontend/`.
+Tests use isolated SQLite and eager jobs for fast checks. The Compose deployment uses PostgreSQL and Celery. To work on the frontend locally while the backend runs, use Node 22 and run `npm ci` then `npm run dev` in `frontend/`. Vite forwards `/api` requests to `http://127.0.0.1:8000` by default. If you run Vite inside a container on the Compose network, set `API_PROXY_TARGET=http://api:8000` in its environment. The standard Compose image uses Nginx and defaults to `http://api:8000`. To override it, set `API_PROXY_TARGET` in the root `.env` and recreate the frontend container. Use an origin without a trailing slash.
