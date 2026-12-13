@@ -1,0 +1,3 @@
+{$TRUSTDESK_DOMAIN} {
+    reverse_proxy frontend:80
+}

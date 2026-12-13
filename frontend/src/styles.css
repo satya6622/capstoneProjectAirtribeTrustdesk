@@ -1,0 +1,22 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body { @apply bg-[#f5f7f6] text-slate-900 antialiased; }
+  h1 { @apply text-3xl font-bold tracking-tight sm:text-4xl; }
+  h2 { @apply text-lg font-bold tracking-tight; }
+  h3 { @apply font-bold; }
+  dt { @apply inline font-semibold after:content-[':']; }
+  dd { @apply ml-2 inline break-all; }
+}
+@layer components {
+  .panel { @apply rounded-xl border border-slate-200 bg-white p-5 shadow-sm; }
+  .muted { @apply text-sm text-slate-600; }
+  .pill { @apply inline-block rounded-full bg-teal-50 px-3 py-1 text-xs font-semibold capitalize text-teal-900; }
+  .brand { @apply inline-flex items-center gap-2 text-xl font-bold tracking-tight; }
+  .nav-link { @apply inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm capitalize hover:bg-white/10; }
+  .nav-link.active { @apply bg-white/[.15]; }
+  .field { @apply block space-y-1 text-sm font-semibold; }
+  .field input, .field select, .field textarea { @apply block w-full rounded-lg border border-slate-300 bg-white px-3 py-2; }
+}
