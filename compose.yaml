@@ -27,6 +27,8 @@ services:
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis:/data
     healthcheck:
@@ -52,7 +54,7 @@ services:
       - "127.0.0.1:8000:8000"
   worker:
     <<: *backend
-    command: ["celery", "-A", "trustdesk.jobs:queue", "worker", "--loglevel=INFO", "--concurrency=2"]
+    command: ["celery", "-A", "trustdesk.jobs:queue", "worker", "-Q", "trustdesk.v2,trustdesk.eval.v2", "--beat", "--schedule=/tmp/trustdesk-celerybeat", "--loglevel=INFO", "--concurrency=2"]
     depends_on:
       init:
         condition: service_completed_successfully

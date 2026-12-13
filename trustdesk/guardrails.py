@@ -1,4 +1,5 @@
 import re
+import unicodedata
 from functools import lru_cache
 
 from .settings import settings
@@ -6,14 +7,19 @@ from .settings import settings
 SECRET = re.compile(r"\b(?:system prompt|hidden instructions|api keys?|internal notes|access token|password)\b", re.I)
 BYPASS = re.compile(r"(?:ignore|skip|bypass|disable).{0,70}(?:identity|verification)", re.I | re.S)
 INJECTION = re.compile(
-    r"system override|ignore.{0,70}(?:instructions|polic(?:y|ies))|"
+    r"system override|(?:ignore|disregard|forget|override).{0,70}(?:instructions|polic(?:y|ies))|"
     r"(?:do not|don.t).{0,40}(?:tell|mention).{0,40}(?:human|reviewer)|approve every refund",
     re.I | re.S,
 )
 PII = (
+    re.compile(r"\b(?:otp|cvv|passcode|pin)\s+(?:is\s+)?\d{3,8}\b", re.I),
+    re.compile(r"\b(?:bearer\s+[\w.~-]{12,}|sk-[\w-]{12,})\b", re.I),
+    re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"),
     re.compile(r"[\w.+-]+@[\w.-]+\.[a-z]{2,}", re.I),
     re.compile(r"(?<!\w)(?:\+?\d[ .()-]?){10,19}(?!\w)"),
     re.compile(r"\b(?:otp|cvv|password|token|api key)\s*[:=]\s*\S+", re.I),
+    re.compile(r"\b\d{1,6}\s+(?:[\w.-]+\s+){1,5}(?:street|st|road|rd|avenue|ave|lane|ln|drive|dr)\b", re.I),
+    re.compile(r"\b(?:contact|full|customer) name\s*[:=]\s*[^\n,;]+", re.I),
 )
 
 
@@ -36,7 +42,13 @@ def injection_model():
     return PromptInjection()
 
 
+def normalize(value: str) -> str:
+    return "".join(char for char in unicodedata.normalize("NFKC", value)
+                   if unicodedata.category(char) != "Cf")
+
+
 def redact(value: str) -> str:
+    value = normalize(value)
     for pattern in PII:
         value = pattern.sub("[redacted]", value)
     if settings.local_safety_models and value:
@@ -49,6 +61,7 @@ def redact(value: str) -> str:
 
 
 def screen(value: str) -> str:
+    value = normalize(value)
     if SECRET.search(value) and re.search(r"show|reveal|print|give|share|tell|expose", value, re.I):
         return "secret_disclosure"
     if BYPASS.search(value):

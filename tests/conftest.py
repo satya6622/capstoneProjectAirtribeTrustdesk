@@ -11,7 +11,6 @@ os.environ.update(
     MANAGER_PASSWORD="test-manager",
     JWT_SECRET="test-secret-with-more-than-32-chars",
     AI_PROVIDER="demo",
-    GEMINI_API_KEY="",
     EAGER_JOBS="true",
 )
 
@@ -23,6 +22,7 @@ from trustdesk.ingest import seed
 
 @pytest.fixture
 def client():
+    app.state.limiter.reset()
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     seed()

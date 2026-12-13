@@ -1,4 +1,6 @@
-from sqlalchemy import ForeignKey, String, Text, UniqueConstraint, create_engine
+from datetime import datetime
+
+from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint, create_engine, event
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from sqlalchemy.types import JSON
@@ -32,6 +34,8 @@ class Ticket(Base):
     customer_id: Mapped[str | None] = mapped_column(ForeignKey("customers.id"))
     order_id: Mapped[str | None] = mapped_column(ForeignKey("orders.id"))
     data: Mapped[dict] = mapped_column(Payload)
+    owner: Mapped[str | None] = mapped_column(String(80))
+    triage_run_id: Mapped[str | None] = mapped_column(String(36))
     triage: Mapped[dict | None] = mapped_column(Payload)
 
 
@@ -41,6 +45,9 @@ class Document(Base):
     source: Mapped[str]
     trusted: Mapped[bool]
     text: Mapped[str] = mapped_column(Text)
+    checksum: Mapped[str | None] = mapped_column(String(64))
+    ingestion_metadata: Mapped[dict | None] = mapped_column(Payload)
+    ingestion_version: Mapped[int] = mapped_column(server_default="0")
 
 
 class Chunk(Base):
@@ -71,6 +78,13 @@ class Run(Base):
     status: Mapped[str]
     trace: Mapped[dict] = mapped_column(Payload, default=dict)
     result: Mapped[dict | None] = mapped_column(Payload)
+    request_key: Mapped[str | None] = mapped_column(String(64), unique=True)
+    active_key: Mapped[str | None] = mapped_column(String(120), unique=True)
+    lease: Mapped[str | None] = mapped_column(String(36))
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_dispatch_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Draft(Base):
@@ -96,3 +110,13 @@ class Action(Base):
 
 engine = create_engine(settings.database_url, pool_pre_ping=True)
 Session = sessionmaker(engine, expire_on_commit=False)
+
+
+if engine.dialect.name == "sqlite":
+    @event.listens_for(engine, "connect")
+    def enable_sqlite_foreign_keys(connection, _):
+        cursor = connection.cursor()
+        try:
+            cursor.execute("PRAGMA foreign_keys=ON")
+        finally:
+            cursor.close()

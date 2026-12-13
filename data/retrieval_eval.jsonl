@@ -1,0 +1,13 @@
+{"query":"I was charged twice for the same purchase.","section":"Duplicate Charge Reports","document":"KB-BILLING-001"}
+{"query":"Two charges appear on my bank statement.","section":"Duplicate Charge Reports","document":"KB-BILLING-001"}
+{"query":"Tracking has shown no movement for six business days.","section":"Stale Tracking","document":"KB-SHIPPING-001"}
+{"query":"Can I get a replacement for a damaged item?","section":"Physical Products","document":"KB-REFUND-001"}
+{"query":"I need a refund for a software license.","section":"Non-Returnable Items","document":"KB-REFUND-001"}
+{"query":"What is the standard warranty period?","section":"Standard Warranty","document":"KB-WARRANTY-001"}
+{"query":"I have a warranty question about my Gold tier extension.","section":"Gold-Tier Extension","document":"KB-WARRANTY-001"}
+{"query":"The battery is swelling and overheating.","section":"Safety Issues","document":"KB-WARRANTY-001"}
+{"query":"I need a password reset.","section":"Identity Verification","document":"KB-ACCOUNT-001"}
+{"query":"Can I change my account email?","section":"Identity Verification","document":"KB-ACCOUNT-001"}
+{"query":"What's the weather forecast for tomorrow?","section":null}
+{"query":"Explain lunar eclipses.","section":null}
+{"query":"Compose a piano sonata.","section":null}

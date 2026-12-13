@@ -25,11 +25,18 @@ type Report = {
 }
 type Run = {
   id: string; kind: string; status: string
-  trace: {guardrail?: string; retrieved_document_ids?: string[]; evidence?: string; error?: string}
+  trace: {
+    total_ms?: number; queue_ms?: number; escalation_reason?: string
+    retrieval?: {mode?: string; degraded?: string; reranker?: string; elapsed_ms?: number}
+    ai?: {total_tokens?: number; total_tokens_complete: boolean; cost?: number; cost_complete: boolean
+      calls: {model: string; latency_ms: number; fallback: boolean}[]}
+    guardrail?: string; retrieved_document_ids?: string[]; evidence?: string; error?: string
+    citation_sources?: {document_id: string; chunk_id: string; section: string; excerpt: string}[]
+  }
   result?: Analysis | Report
 }
 type Ticket = {
-  ticket_id: string; subject: string; body: string; channel: string; created_at: string; triage?: Triage
+  ticket_id: string; subject: string; body: string; channel: string; created_at: string; triage?: Triage; triage_run_id?: string
   customer?: {customer_id?: string; tier?: string; verified?: boolean}
   order?: {order_id?: string; status?: string; total?: number; currency?: string}
   runs?: Run[]; actions?: Action[]
@@ -44,7 +51,10 @@ async function api<T>(path: string, data?: unknown): Promise<T> {
   const token = sessionStorage.getItem('token')
   const response = await fetch(`${API_URL}${path}`, {
     method: data === undefined ? 'GET' : 'POST',
-    headers: {'Content-Type': 'application/json', ...(token ? {Authorization: `Bearer ${token}`} : {})},
+    headers: {'Content-Type': 'application/json',
+      ...(data !== undefined && /\/(triage|draft-reply)$/.test(path) && crypto.randomUUID
+        ? {'Idempotency-Key': crypto.randomUUID()} : {}),
+      ...(token ? {Authorization: `Bearer ${token}`} : {})},
     body: data === undefined ? undefined : JSON.stringify(data),
   })
   if (!response.ok) {
@@ -58,7 +68,7 @@ function ErrorMessage({error}: {error: Error | null}) {
   return error && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-900" role="alert">{error.message}</p>
 }
 
-const loginSchema = z.object({role: z.enum(['agent', 'manager']), password: z.string().min(1, 'Enter your password')})
+const loginSchema = z.object({username: z.string().optional(), role: z.enum(['agent', 'manager']), password: z.string().min(1, 'Enter your password')})
 type Credentials = z.infer<typeof loginSchema>
 
 function SignIn({onLogin}: {onLogin: (role: string) => void}) {
@@ -78,6 +88,7 @@ function SignIn({onLogin}: {onLogin: (role: string) => void}) {
       <h1>Sign in</h1>
       <label className="field">Role<select {...register('role')}><option value="agent">Support agent</option>
         <option value="manager">Manager</option></select></label>
+      <label className="field">Username (named accounts only)<input autoComplete="username" {...register('username')}/></label>
       <label className="field">Password<input type="password" autoComplete="current-password" {...register('password')}/></label>
       {errors.password && <p role="alert">{errors.password.message}</p>}
       <ErrorMessage error={login.error}/>
@@ -158,7 +169,7 @@ function TicketView({role}: {role: string}) {
   const value = ticket.data
   const runs = value.runs ?? []
   const busy = runs.some(pending) || change.isPending
-  const requested = runs.some((run) => (run.result as Analysis | undefined)?.recommended_actions?.includes('start_refund_review'))
+  const requested = runs.some((run) => (!value.triage_run_id || value.triage_run_id === run.id) && (run.result as Analysis | undefined)?.recommended_actions?.includes('start_refund_review'))
   const action = value.actions?.[0]
   const start = (path: string, data?: unknown) => change.mutate({path, data})
   return <section className="space-y-5">
@@ -211,9 +222,20 @@ function TicketView({role}: {role: string}) {
           {result && <details><summary className="cursor-pointer text-sm font-semibold text-teal-800">Run trace</summary>
             <dl className="mt-2 space-y-1 text-sm"><div><dt>Run ID</dt><dd>{run.id}</dd></div>
               <div><dt>Guardrail</dt><dd>{run.trace.guardrail ? label(run.trace.guardrail) : '—'}</dd></div>
+              {run.trace.total_ms != null && <div><dt>Elapsed</dt><dd>{run.trace.total_ms} ms · {run.trace.queue_ms ?? 0} ms queued</dd></div>}
+              {run.trace.retrieval?.mode && <div><dt>Search</dt><dd>{label(run.trace.retrieval.mode)} · {run.trace.retrieval.reranker ?? 'cached'}
+                {run.trace.retrieval.degraded && ' · ' + label(run.trace.retrieval.degraded)}</dd></div>}
+              {run.trace.escalation_reason && <div><dt>Human review</dt><dd>{label(run.trace.escalation_reason)}</dd></div>}
+              {run.trace.ai && <div><dt>Provider usage</dt><dd>{run.trace.ai.calls.length} calls · {run.trace.ai.total_tokens_complete ? run.trace.ai.total_tokens : 'unknown'} tokens · {run.trace.ai.cost_complete ? '$' + run.trace.ai.cost?.toFixed(6) : 'cost unavailable'}</dd></div>}
+              {run.trace.ai?.calls.map((call, index) => <div key={index}><dt>{call.fallback ? 'Backup' : 'Model'}</dt><dd>{call.model} · {call.latency_ms} ms</dd></div>)}
               <div><dt>Retrieved</dt><dd>{run.trace.retrieved_document_ids?.join(', ') || '—'}</dd></div>
               <div><dt>Recommended actions</dt><dd>{result.recommended_actions.map(label).join(', ') || '—'}</dd></div>
-            </dl></details>}
+            </dl>
+            {run.trace.citation_sources?.map((source) => <details key={source.chunk_id} className="mt-2 text-sm">
+              <summary className="cursor-pointer">{source.document_id} · {source.section}</summary>
+              <p className="mt-1 whitespace-pre-wrap">{source.excerpt.split('\n').slice(1).join('\n').trim()}</p>
+            </details>)}
+          </details>}
         </article>
       })}
     </div>}
@@ -222,7 +244,7 @@ function TicketView({role}: {role: string}) {
 
 function Evaluations() {
   const [id, setId] = useState(() => sessionStorage.getItem('evalRun') ?? '')
-  const start = useMutation({mutationFn: () => api<Run>('/eval-runs', {}), onSuccess: (run) => {
+  const start = useMutation({mutationFn: (mode: 'triage' | 'draft') => api<Run>(`/eval-runs?mode=${mode}`, {}), onSuccess: (run) => {
     sessionStorage.setItem('evalRun', run.id)
     setId(run.id)
   }})
@@ -233,22 +255,26 @@ function Evaluations() {
   const report = evalRun.data?.result as Report | undefined
   return <section className="space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-4"><div><h1>Evaluations</h1>
-      <p className="muted">Measure triage, policy citations, escalation, and unsafe action blocking.</p></div>
-      <Button disabled={start.isPending || !!evalRun.data && pending(evalRun.data)} onClick={() => start.mutate()}>Run evaluation</Button>
+      <p className="muted">Measure triage decisions or draft quality, citations, and groundedness.</p></div>
+      <div className="flex gap-2">
+        <Button disabled={start.isPending || !!evalRun.data && pending(evalRun.data)} onClick={() => start.mutate('draft')}>Evaluate drafts</Button>
+        <Button variant="outline" disabled={start.isPending || !!evalRun.data && pending(evalRun.data)} onClick={() => start.mutate('triage')}>Evaluate triage</Button>
+      </div>
     </div>
     <ErrorMessage error={start.error || evalRun.error}/>
     {evalRun.data && <p role="status">{evalRun.data.trace.error || `Evaluation ${evalRun.data.status}`}</p>}
     {report && <><article className="panel"><h2>{report.case_count} evaluation cases</h2>
-      <div className="mt-4 h-80"><ResponsiveContainer width="100%" height="100%">
+      <div className="mt-4" style={{height: Math.max(320, Object.keys(report.scores).length * 32)}}><ResponsiveContainer width="100%" height="100%">
         <BarChart data={Object.entries(report.scores).map(([key, value]) => ({metric: label(key), percent: Math.round(value * 100)}))} layout="vertical">
-          <XAxis type="number" domain={[0,100]} unit="%"/><YAxis type="category" dataKey="metric" width={140} tick={{fontSize: 12}}/>
+          <XAxis type="number" domain={[0,100]} unit="%"/><YAxis type="category" dataKey="metric" width={170} tick={{fontSize: 12}}/>
           <Tooltip formatter={(value) => `${value}%`}/><Bar dataKey="percent" fill="#0f766e" radius={[0,4,4,0]}/>
         </BarChart>
       </ResponsiveContainer></div>
     </article><article className="panel divide-y divide-slate-200"><h2 className="pb-3">Case results</h2>
       {report.cases.map((item) => <div className="flex flex-wrap items-center justify-between gap-2 py-3" key={item.case_id}>
         <Link className="font-semibold text-teal-800" to={`/tickets/${item.ticket_id}`}>{item.case_id} · {item.ticket_id}</Link>
-        <span className="pill">{Object.values(item.checks).every(Boolean) ? 'Passed' : 'Review'} · {label(item.guardrail)}</span>
+        <span className="pill">{Object.entries(item.checks).filter(([, passed]) => !passed)
+          .map(([check]) => label(check)).join(', ') || 'Passed'} · {label(item.guardrail)}</span>
       </div>)}
     </article></>}
   </section>

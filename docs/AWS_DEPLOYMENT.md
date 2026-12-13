@@ -50,6 +50,6 @@ curl -fsS https://helpdesk.example.com/api/health
 
 ## Updates and cleanup
 
-Copy the updated source to the same directory and rerun the Compose startup command with `--build`. Include `--profile public` if you enabled HTTPS. Keep `.env.aws` and the Compose volumes between updates. The initializer runs migrations and refreshes the bundled demo data and policy index when it runs. If you opt into Gemini or OpenRouter later, edit `.env.aws` and rerun startup. The provider bills model and embedding usage separately.
+Copy the updated source to the same directory and rerun the Compose startup command with `--build`. Include `--profile public` if you enabled HTTPS. Keep `.env.aws` and the Compose volumes between updates. The initializer runs migrations and refreshes the bundled demo data and policy index when it runs. If you opt into OpenRouter later, edit `.env.aws` and rerun startup. The provider bills model and embedding usage separately.
 
 Before deleting the instance, export PostgreSQL with `sudo docker compose --env-file .env.aws -f compose.yaml -f compose.aws.yaml exec -T db pg_dump -U trustdesk -d trustdesk -Fc > trustdesk.dump` and copy the dump off the server if you need the data. A stopped Lightsail instance still incurs charges. Delete it when finished and release any unused static IPv4 address. Check AWS Billing for remaining resources and credit usage. [Lightsail billing FAQ](https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-frequently-asked-questions-faq-billing-and-account-management.html)

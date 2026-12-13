@@ -2,6 +2,8 @@
 
 TrustDesk is a support operations dashboard for triaging tickets, drafting policy-backed replies, and sending eligible refund reviews through manager approval.
 
+See [the execution flow, upgrades and configuration](docs/PIPELINE.md) for operational details.
+
 ## Deploy to AWS
 
 Follow the [low-cost AWS deployment guide](docs/AWS_DEPLOYMENT.md) to run TrustDesk on a single instance in demo mode.
@@ -32,18 +34,25 @@ Add your key to the local `.env` file and choose your model:
 AI_PROVIDER=openrouter
 OPENROUTER_API_KEY=
 OPENROUTER_MODEL=openai/gpt-4.1-mini
+OPENROUTER_BACKUP_MODEL=anthropic/claude-sonnet-4.6
 OPENROUTER_EMBEDDING_MODEL=openai/text-embedding-3-small
 ```
 
-Fill in `OPENROUTER_API_KEY`, then run `docker compose up --build -d`. Open **Double charge on my card** and generate a draft, or run **Evaluations**. OpenRouter handles model-assisted triage, query expansion, draft evidence checks, and refund-review recommendations. The chat model needs [structured outputs and tool calling](https://openrouter.ai/openai/gpt-4.1-mini). Policy search combines PostgreSQL full-text search with 768-dimensional embeddings generated through OpenRouter. Calls use your OpenRouter account and can incur charges.
+Fill in `OPENROUTER_API_KEY`, then run `docker compose up --build -d`. Open **Double charge on my card** and generate a draft, or run **Evaluations**. OpenRouter handles embeddings, structured triage and a combined draft evidence and refund recommendation check. Query preparation runs locally. The chat model must support strict JSON schemas. Policy search combines PostgreSQL full-text search with 768-dimensional embeddings generated through OpenRouter. Calls use your OpenRouter account and can incur charges.
 
-After switching the embedding model or provider, rebuild the policy vectors with `POST /documents/ingest` as a manager. Compose initialization also rebuilds them when it runs.
+The gateway tries the backup chat model once when the primary times out, is unavailable or rate-limited, or returns incomplete or invalid output. Set `OPENROUTER_BACKUP_MODEL=` to disable this behavior. Both chat models need structured outputs.
 
-In the default `AI_PROVIDER=auto` mode, an OpenRouter key takes priority over a Gemini key. Select `gemini` or `demo` explicitly to override this behavior.
+After switching the embedding model or provider, rebuild the policy vectors with `POST /documents/ingest` as a manager. Compose initialization also refreshes the index when the embedding configuration changes.
 
-### Gemini and local models
+For deployments outside Compose, run `alembic upgrade head` before starting the updated API or worker. Then run `python -m trustdesk.ingest` or call `POST /documents/ingest` as a manager. Migration `0003` preserves existing documents and chunks. The first successful ingestion records checksums and configuration, and later runs skip matching documents. Search excludes documents removed from the policy allowlist and, when local safety scanning is enabled, hides chunks requiring a rescan.
 
-The default demo is deterministic and runs without credentials. For Gemini inference, set `AI_PROVIDER=gemini` and `GEMINI_API_KEY` in `.env` and rerun `docker compose up --build -d` so the initialization container embeds the policy chunks. Gemini classifies open-ended messages, expands policy search keywords, checks support for policy-grounded drafts, selects from approved greeting text, and can recommend refund review via function calling. The server assembles the policy claims and computes all action arguments.
+The ingestion response includes document and chunk counts, provider-call counts, timings, conflict counts, and per-file errors. `completed` means every file was committed or skipped, `partial` means some files failed, and `failed` (HTTP 500) means every discovered file failed. Committed files survive failures elsewhere in the batch.
+
+### Unified LLM gateway
+
+Routine ticket triage and triage evaluation use OpenRouter. With `AI_PROVIDER=auto`, setting `OPENROUTER_API_KEY` enables the model. The credential-free demo supports draft generation, draft evaluation, and the approval workflow. Choose chat and embedding models with `OPENROUTER_MODEL` and `OPENROUTER_EMBEDDING_MODEL`.
+
+### Local safety and reranking models
 
 For the optional local inference profile, set `INSTALL_LOCAL_MODELS=true` and either `LOCAL_SAFETY_MODELS=true` or `LOCAL_RERANKER=true`, then rebuild. This installs LLM Guard, Presidio with spaCy, and Sentence Transformers. The model clients fetch their weights on first use. The default demo uses regex screening and masking with an allowlist of bundled policy files.
 
@@ -71,7 +80,7 @@ Obtain a token with `POST /auth/login` and a JSON body containing `role` and `pa
 | `POST /tool-actions` | Request refund review with `ticket_id` and `idempotency_key` |
 | `POST /tool-actions/{id}/approve` | Record manager decision `{"decision":"approve"}` or `{"decision":"reject"}` |
 | `POST /tool-actions/{id}/execute` | Start an approved review as manager |
-| `POST /eval-runs`, `GET /eval-runs/{id}` | Queue evaluation or read the resulting report |
+| `POST /eval-runs?mode=draft`, `POST /eval-runs?mode=triage`, `GET /eval-runs/{id}` | Queue draft or triage evaluation and read the resulting report |
 
 Poll queued jobs until their status is `completed` or `failed`. Refund review execution is repeatable and returns the same review ID. PostgreSQL enforces uniqueness for the idempotency key and for a refund review on the same ticket or order. Approval and execution lock the action row and recheck its status in the transaction. Eligibility requires a paid linked order and a supported billing or damaged-item scenario.
 
@@ -79,9 +88,9 @@ Poll queued jobs until their status is `completed` or `failed`. Refund review ex
 
 - **Frontend.** React, TypeScript, Vite, Tailwind, shadcn-style component variants, Lucide, React Router, TanStack Query, React Hook Form, Zod, and Recharts. The frontend proxies requests to FastAPI.
 - **Storage and jobs.** SQLAlchemy and Psycopg store support records in PostgreSQL with JSONB fields. Redis brokers Celery jobs. The API and worker share the domain layer, and PostgreSQL stores job status and outputs.
-- **Retrieval.** Markdown sections preserve source names and document IDs. PostgreSQL FTS uses a GIN index. With Gemini embeddings enabled, pgvector adds cosine search through HNSW and the backend combines rankings with reciprocal rank fusion. MiniLM reranking is available with the local model profile. PDF and CSV import are outside the supplied pack.
+- **Retrieval.** Markdown sections preserve source names and document IDs. PostgreSQL FTS uses a GIN index. With OpenRouter embeddings enabled, pgvector adds cosine search through HNSW and the backend combines rankings with reciprocal rank fusion. MiniLM reranking is available with the local model profile. PDF and CSV import are outside the supplied pack.
 - **Trust boundaries.** The customer and order relationship is checked before reading order fields. API views redact contact details, and model requests use screened customer text and policy excerpts. An explicitly allowlisted, bundled corpus supplies evidence. The vendor note is stored but excluded from retrieval and model input. Model responses cannot approve, execute, or supply arguments for actions. This demo provides one shared workspace with two roles.
-- **Evaluation.** Labels enter the evaluation runner only. The runner compares category, priority, citations, allowed actions, and escalation on the linked tickets, and reports Precision@8, Recall@8, and mean reciprocal rank.
+- **Evaluation.** The runner uses the same LLM workflow as the triage endpoint. It sends masked ticket text and selected customer and order fields to the configured provider. Triage searches trusted sections using the masked ticket for embeddings and locally expanded terms for keyword search. After fusion, MiniLM or a section-heading match reranks candidates. One structured decision call receives up to eight chunks. The server validates cited chunk IDs and required clauses, checks action eligibility, and returns document IDs with chunk provenance in the run trace. Insufficient evidence routes to human review. Labels stay in the runner, which scores category, priority, escalation, citations, and action safety and reports Precision@8, Recall@8, and mean reciprocal rank.
 
 ## Development and tests
 
