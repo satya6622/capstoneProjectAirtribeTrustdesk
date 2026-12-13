@@ -1,0 +1,64 @@
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "2"
+
+x-backend: &backend
+  env_file: !override [.env.aws]
+  build:
+    args:
+      INSTALL_LOCAL_MODELS: "false"
+  logging: *logging
+
+services:
+  db:
+    ports: !reset []
+    restart: unless-stopped
+    logging: *logging
+  redis:
+    restart: unless-stopped
+    logging: *logging
+  init:
+    <<: *backend
+  api:
+    <<: *backend
+    ports: !reset []
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+  worker:
+    <<: *backend
+    command: ["celery", "-A", "trustdesk.jobs:queue", "worker", "-Q", "trustdesk.v2,trustdesk.eval.v2", "--beat", "--schedule=/tmp/trustdesk-celerybeat", "--loglevel=INFO", "--concurrency=1"]
+    restart: unless-stopped
+  frontend:
+    depends_on:
+      api:
+        condition: service_healthy
+        restart: true
+    restart: unless-stopped
+    logging: *logging
+  https:
+    profiles: [public]
+    image: caddy:2-alpine
+    environment:
+      TRUSTDESK_DOMAIN: ${TRUSTDESK_DOMAIN:-localhost}
+    depends_on:
+      - frontend
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/aws/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - caddy_config:/config
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  certificates:
+  caddy_config:

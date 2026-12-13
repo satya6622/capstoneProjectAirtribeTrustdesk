@@ -1,0 +1,9 @@
+.env
+.venv
+.idea
+.git
+frontend
+__pycache__
+.pytest_cache
+
+.env.aws

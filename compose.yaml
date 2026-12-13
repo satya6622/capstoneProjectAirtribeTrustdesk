@@ -1,0 +1,73 @@
+x-backend: &backend
+  build:
+    context: .
+    args:
+      INSTALL_LOCAL_MODELS: ${INSTALL_LOCAL_MODELS:-false}
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql+psycopg://trustdesk:trustdesk@db:5432/trustdesk
+    REDIS_URL: redis://redis:6379/0
+
+services:
+  db:
+    image: pgvector/pgvector:0.8.1-pg16
+    ports:
+      - "127.0.0.1:55433:5432"
+    environment:
+      POSTGRES_DB: trustdesk
+      POSTGRES_USER: trustdesk
+      POSTGRES_PASSWORD: trustdesk
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U trustdesk -d trustdesk"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  init:
+    <<: *backend
+    command: ["sh", "-ec", "alembic upgrade head && python -m trustdesk.ingest"]
+    depends_on:
+      db:
+        condition: service_healthy
+  api:
+    <<: *backend
+    command: ["uvicorn", "main:app", "--host", "0.0.0.0"]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+  worker:
+    <<: *backend
+    command: ["celery", "-A", "trustdesk.jobs:queue", "worker", "-Q", "trustdesk.v2,trustdesk.eval.v2", "--beat", "--schedule=/tmp/trustdesk-celerybeat", "--loglevel=INFO", "--concurrency=2"]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+  frontend:
+    build: frontend
+    environment:
+      API_PROXY_TARGET: ${API_PROXY_TARGET:-http://api:8000}
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:5173:80"
+volumes:
+  postgres:
+  redis:
